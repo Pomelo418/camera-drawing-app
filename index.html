@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>✏️ Camera Draw</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { overflow: hidden; background: #000; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+
+  #video {
+    position: fixed; inset: 0;
+    width: 100%; height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+  }
+
+  #drawCanvas, #handCanvas {
+    position: fixed; inset: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+  }
+
+  /* Toolbar */
+  #toolbar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+    display: flex; align-items: center; gap: 6px; padding: 8px 12px;
+    background: rgba(10,10,20,0.80);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid rgba(255,255,255,0.1);
+    flex-wrap: wrap;
+  }
+  .divider { width: 1px; height: 28px; background: rgba(255,255,255,0.18); margin: 0 2px; flex-shrink: 0; }
+  #colorPicker {
+    width: 34px; height: 34px; border: 2px solid rgba(255,255,255,0.35);
+    border-radius: 8px; padding: 2px; background: none; cursor: pointer; outline: none; flex-shrink: 0;
+  }
+  .swatch {
+    width: 26px; height: 26px; border-radius: 50%;
+    border: 2px solid rgba(255,255,255,0.25); cursor: pointer;
+    transition: transform 0.1s, border-color 0.1s; flex-shrink: 0;
+  }
+  .swatch:hover  { transform: scale(1.15); }
+  .swatch.active { border-color: #fff; border-width: 3px; transform: scale(1.15); }
+
+  .btn {
+    display: flex; align-items: center; justify-content: center; gap: 4px;
+    padding: 6px 10px; border: 1px solid rgba(255,255,255,0.22); border-radius: 8px;
+    background: rgba(255,255,255,0.08); color: #fff; font-size: 13px;
+    cursor: pointer; transition: background 0.15s; white-space: nowrap; flex-shrink: 0; user-select: none;
+  }
+  .btn:hover:not(:disabled)  { background: rgba(255,255,255,0.18); }
+  .btn:active:not(:disabled) { background: rgba(255,255,255,0.28); }
+  .btn:disabled { opacity: 0.3; cursor: not-allowed; }
+  .btn svg { width: 16px; height: 16px; }
+  #clearBtn { color: #ff7b7b; border-color: rgba(255,100,100,0.35); }
+  #clearBtn:hover { background: rgba(255,80,80,0.15); }
+  #modeBtn.drawing { background: rgba(80,200,120,0.2);  border-color: rgba(80,200,120,0.45); }
+  #modeBtn.idle    { background: rgba(150,150,160,0.12); border-color: rgba(150,150,160,0.3); }
+
+  /* Status + hint */
+  #statusBadge {
+    position: fixed; bottom: 48px; right: 16px; z-index: 100;
+    padding: 6px 14px; border-radius: 20px; font-size: 13px; font-weight: 600;
+    backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,0.18); pointer-events: none;
+  }
+  #statusBadge.drawing { background: rgba(20,160,80,0.82); color: #fff; }
+  #statusBadge.idle    { background: rgba(50,50,65,0.82);  color: rgba(255,255,255,0.55); }
+
+  #gestureHint {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 100;
+    padding: 5px 14px; border-radius: 16px; font-size: 12px;
+    color: rgba(255,255,255,0.6); background: rgba(10,10,20,0.6);
+    backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,0.1);
+    pointer-events: none; white-space: nowrap;
+  }
+
+  /* Toast */
+  #toast {
+    position: fixed; top: 72px; left: 50%;
+    transform: translateX(-50%) translateY(-8px); z-index: 200;
+    padding: 10px 20px; border-radius: 24px;
+    background: rgba(15,15,30,0.92); color: #fff; font-size: 15px; font-weight: 600;
+    border: 1px solid rgba(255,255,255,0.18);
+    backdrop-filter: blur(12px); opacity: 0; pointer-events: none;
+    transition: opacity 0.22s, transform 0.22s;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* Start prompt */
+  #startPrompt {
+    position: fixed; inset: 0; z-index: 300;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    background: linear-gradient(135deg, #1a1a2e 0%, #0d0d1a 100%); color: #fff;
+  }
+  #startPrompt .big-icon { font-size: 64px; }
+  #startPrompt h2 { font-size: 26px; font-weight: 700; }
+  #startPrompt p  { font-size: 15px; color: rgba(255,255,255,0.55); text-align: center; max-width: 300px; line-height: 1.6; }
+  .gesture-row { display: flex; gap: 28px; margin-top: 4px; }
+  .gesture-item { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 13px; color: rgba(255,255,255,0.5); }
+  .gesture-item span { font-size: 34px; }
+  #startBtn {
+    margin-top: 8px; padding: 13px 36px; border-radius: 28px; border: none;
+    background: linear-gradient(135deg, #4f8ef7, #7c4fff);
+    color: #fff; font-size: 16px; font-weight: 600; cursor: pointer;
+    transition: filter 0.15s, transform 0.1s;
+  }
+  #startBtn:hover  { filter: brightness(1.12); }
+  #startBtn:active { transform: scale(0.97); }
+
+  /* Loading */
+  #loadingOverlay {
+    position: fixed; inset: 0; z-index: 290;
+    display: none; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    background: rgba(0,0,0,0.82); color: #fff; font-size: 15px;
+  }
+  #loadingOverlay.show { display: flex; }
+  .spinner {
+    width: 40px; height: 40px;
+    border: 3px solid rgba(255,255,255,0.2); border-top-color: #fff;
+    border-radius: 50%; animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  #errorMsg {
+    position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%); z-index: 200;
+    padding: 10px 20px; border-radius: 12px; background: rgba(200,50,50,0.9);
+    color: #fff; font-size: 14px; display: none; text-align: center; max-width: 320px;
+  }
+  #errorMsg.show { display: block; }
+</style>
+</head>
+<body>
+
+<video id="video" autoplay playsinline muted></video>
+<canvas id="drawCanvas"></canvas>
+<canvas id="handCanvas"></canvas>
+
+<div id="toolbar">
+  <input type="color" id="colorPicker" value="#ff3366" title="Color">
+  <div class="divider"></div>
+  <div style="display:flex;gap:4px;" id="swatchGroup">
+    <div class="swatch"       data-color="#ffffff" style="background:#fff;border-color:rgba(255,255,255,0.55);" title="White"></div>
+    <div class="swatch active" data-color="#ff3366" style="background:#ff3366;" title="Pink-Red"></div>
+    <div class="swatch"       data-color="#4fc3f7" style="background:#4fc3f7;" title="Sky Blue"></div>
+    <div class="swatch"       data-color="#69f0ae" style="background:#69f0ae;" title="Neon Green"></div>
+    <div class="swatch"       data-color="#ffd740" style="background:#ffd740;" title="Yellow"></div>
+    <div class="swatch"       data-color="#000000" style="background:#000;border-color:rgba(255,255,255,0.3);" title="Black"></div>
+  </div>
+  <div class="divider"></div>
+  <button class="btn" id="clearBtn">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/>
+      <path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/>
+    </svg>Clear
+  </button>
+  <button class="btn" id="undoBtn" disabled>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>
+    </svg>Undo
+  </button>
+  <button class="btn" id="redoBtn" disabled>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>
+    </svg>Redo
+  </button>
+  <div class="divider"></div>
+  <button class="btn drawing" id="modeBtn">✏️ Drawing</button>
+</div>
+
+<div id="statusBadge" class="drawing">🟢 DRAWING</div>
+<div id="gestureHint">☝️ Point to draw &nbsp;·&nbsp; ✊ Curl to lift</div>
+<div id="toast"></div>
+<div id="errorMsg"></div>
+
+<div id="startPrompt">
+  <div class="big-icon">✏️</div>
+  <h2>Camera Drawing</h2>
+  <p>Draw in mid-air using your index finger. Point to paint, curl your finger to lift the brush.</p>
+  <div class="gesture-row">
+    <div class="gesture-item"><span>☝️</span>Point — draw</div>
+    <div class="gesture-item"><span>✊</span>Curl — lift</div>
+    <div class="gesture-item"><span>🎨</span>Pick color</div>
+  </div>
+  <button id="startBtn">Enable Camera</button>
+</div>
+
+<div id="loadingOverlay">
+  <div class="spinner"></div>
+  <div>Loading hand tracking…</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/hands.js" crossorigin="anonymous"></script>
+
+<script>
+(function () {
+  /* ── Constants ──────────────────────────────────── */
+  const BRUSH      = 10;
+  const MAX_HIST   = 20;
+  const ALPHA      = 0.5;   // position smoothing (lower = smoother but laggier)
+  const STABLE     = 2;     // frames to confirm pen-up/down state change
+
+  const CONNECTIONS = [
+    [0,1],[1,2],[2,3],[3,4],
+    [0,5],[5,6],[6,7],[7,8],
+    [5,9],[9,10],[10,11],[11,12],
+    [9,13],[13,14],[14,15],[15,16],
+    [13,17],[0,17],[17,18],[18,19],[19,20]
+  ];
+
+  /* ── DOM ────────────────────────────────────────── */
+  const video    = document.getElementById('video');
+  const dCanvas  = document.getElementById('drawCanvas');
+  const hCanvas  = document.getElementById('handCanvas');
+  const dCtx     = dCanvas.getContext('2d');
+  const hCtx     = hCanvas.getContext('2d');
+
+  /* ── State ──────────────────────────────────────── */
+  let drawMode     = true;
+  let color        = '#ff3366';
+  let history      = [];
+  let redoStack    = [];
+  let stroke       = [];
+  let penDown      = false;
+  let sx = 0, sy = 0, hasS = false;  // smoothed position
+  let downF = 0, upF = 0;            // hysteresis frame counters
+  let modelReady   = false;
+  let processing   = false;
+
+  /* ── Resize ─────────────────────────────────────── */
+  function resize() {
+    const saved = dCanvas.width > 0
+      ? dCtx.getImageData(0, 0, dCanvas.width, dCanvas.height) : null;
+    dCanvas.width = hCanvas.width = window.innerWidth;
+    dCanvas.height = hCanvas.height = window.innerHeight;
+    if (saved) dCtx.putImageData(saved, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  /* ── Audio ──────────────────────────────────────── */
+  let ac = null;
+  function getAC() {
+    if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (ac.state === 'suspended') ac.resume();
+    return ac;
+  }
+  function click() {
+    try {
+      const a = getAC(), o = a.createOscillator(), g = a.createGain();
+      o.connect(g); g.connect(a.destination);
+      o.type = 'sine';
+      o.frequency.setValueAtTime(900, a.currentTime);
+      o.frequency.exponentialRampToValueAtTime(500, a.currentTime + 0.05);
+      g.gain.setValueAtTime(0.15, a.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + 0.05);
+      o.start(); o.stop(a.currentTime + 0.06);
+    } catch(e) {}
+  }
+
+  /* ── Toast ──────────────────────────────────────── */
+  const toastEl = document.getElementById('toast');
+  let toastT = null;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastT);
+    toastT = setTimeout(() => toastEl.classList.remove('show'), 1800);
+  }
+
+  /* ── Mode ───────────────────────────────────────── */
+  const modeBtn     = document.getElementById('modeBtn');
+  const statusBadge = document.getElementById('statusBadge');
+
+  function setMode(on) {
+    drawMode = on;
+    if (on) {
+      modeBtn.className = 'btn drawing'; modeBtn.textContent = '✏️ Drawing';
+      statusBadge.className = 'drawing'; statusBadge.textContent = '🟢 DRAWING';
+    } else {
+      modeBtn.className = 'btn idle'; modeBtn.textContent = '⏸ Idle';
+      statusBadge.className = 'idle'; statusBadge.textContent = '⚪ IDLE';
+      // lift pen if idle toggled
+      if (penDown) { penDown = false; commitStroke(); }
+    }
+  }
+  modeBtn.addEventListener('click', () => {
+    click();
+    setMode(!drawMode);
+    toast(drawMode ? '✏️ Drawing: ON' : '✏️ Drawing: OFF');
+  });
+
+  /* ── Drawing ─────────────────────────────────────── */
+  function redrawAll() {
+    dCtx.clearRect(0, 0, dCanvas.width, dCanvas.height);
+    history.forEach(renderStroke);
+  }
+
+  function renderStroke(s) {
+    if (!s.pts.length) return;
+    dCtx.save();
+    dCtx.strokeStyle = s.color; dCtx.lineWidth = BRUSH;
+    dCtx.lineJoin = 'round'; dCtx.lineCap = 'round';
+    const p = s.pts;
+    if (p.length === 1) {
+      dCtx.beginPath();
+      dCtx.arc(p[0].x, p[0].y, BRUSH/2, 0, Math.PI*2);
+      dCtx.fillStyle = s.color; dCtx.fill();
+    } else {
+      dCtx.beginPath(); dCtx.moveTo(p[0].x, p[0].y);
+      for (let i = 1; i < p.length - 1; i++) {
+        const mx = (p[i].x + p[i+1].x)/2, my = (p[i].y + p[i+1].y)/2;
+        dCtx.quadraticCurveTo(p[i].x, p[i].y, mx, my);
+      }
+      dCtx.lineTo(p[p.length-1].x, p[p.length-1].y);
+      dCtx.stroke();
+    }
+    dCtx.restore();
+  }
+
+  function drawIncremental(p) {
+    const i = p.length - 1;
+    if (i < 1) return;
+    dCtx.save();
+    dCtx.strokeStyle = color; dCtx.lineWidth = BRUSH;
+    dCtx.lineJoin = 'round'; dCtx.lineCap = 'round';
+    dCtx.beginPath();
+    if (i === 1) {
+      dCtx.moveTo(p[0].x, p[0].y); dCtx.lineTo(p[1].x, p[1].y);
+    } else {
+      const px = (p[i-1].x + p[i-2].x)/2, py = (p[i-1].y + p[i-2].y)/2;
+      const cx = (p[i].x   + p[i-1].x)/2, cy = (p[i].y   + p[i-1].y)/2;
+      dCtx.moveTo(px, py);
+      dCtx.quadraticCurveTo(p[i-1].x, p[i-1].y, cx, cy);
+    }
+    dCtx.stroke(); dCtx.restore();
+  }
+
+  function commitStroke() {
+    if (!stroke.length) return;
+    history.push({ pts: stroke.slice(), color });
+    if (history.length > MAX_HIST) history.shift();
+    redoStack = []; stroke = [];
+    updateBtns();
+  }
+
+  function updateBtns() {
+    document.getElementById('undoBtn').disabled = !history.length;
+    document.getElementById('redoBtn').disabled = !redoStack.length;
+  }
+
+  /* ── Position smoothing ─────────────────────────── */
+  function smooth(rx, ry) {
+    if (!hasS) { sx = rx; sy = ry; hasS = true; }
+    else { sx = ALPHA*rx + (1-ALPHA)*sx; sy = ALPHA*ry + (1-ALPHA)*sy; }
+    return { x: sx, y: sy };
+  }
+  function resetSmooth() { hasS = false; }
+
+  /* ── Hand overlay ───────────────────────────────── */
+  // MediaPipe x=0 is raw-camera left. Video is CSS-mirrored so we flip X.
+  function lm2screen(lm) {
+    return { x: (1 - lm.x) * hCanvas.width, y: lm.y * hCanvas.height };
+  }
+
+  // Index finger extended: tip (8) above PIP (6) in normalized y
+  function isExtended(lm) { return lm[8].y < lm[6].y - 0.015; }
+
+  function drawOverlay(lm, isPenDown) {
+    hCtx.clearRect(0, 0, hCanvas.width, hCanvas.height);
+    const pts = lm.map(lm2screen);
+
+    // Skeleton
+    hCtx.strokeStyle = 'rgba(255,255,255,0.22)';
+    hCtx.lineWidth = 1.5;
+    for (const [a,b] of CONNECTIONS) {
+      hCtx.beginPath(); hCtx.moveTo(pts[a].x, pts[a].y);
+      hCtx.lineTo(pts[b].x, pts[b].y); hCtx.stroke();
+    }
+
+    // Landmark dots
+    for (let i = 0; i < pts.length; i++) {
+      hCtx.beginPath();
+      hCtx.arc(pts[i].x, pts[i].y, i === 8 ? 7 : 3, 0, Math.PI*2);
+      hCtx.fillStyle = i === 8
+        ? (isPenDown ? color : 'rgba(255,255,255,0.75)')
+        : 'rgba(255,255,255,0.3)';
+      hCtx.fill();
+    }
+
+    // Cursor ring around index tip
+    const tip = pts[8];
+    hCtx.beginPath();
+    hCtx.arc(tip.x, tip.y, isPenDown ? 18 : 12, 0, Math.PI*2);
+    hCtx.strokeStyle = isPenDown ? color : 'rgba(255,255,255,0.45)';
+    hCtx.lineWidth   = isPenDown ? 2.5 : 1.5;
+    hCtx.stroke();
+
+    // Inner fill dot when drawing
+    if (isPenDown) {
+      hCtx.beginPath(); hCtx.arc(tip.x, tip.y, 4, 0, Math.PI*2);
+      hCtx.fillStyle = color; hCtx.fill();
+    }
+  }
+
+  /* ── MediaPipe results handler ──────────────────── */
+  let firstResult = false;
+
+  function onResults(results) {
+    // Hide loading overlay on first result
+    if (!firstResult) {
+      firstResult = true;
+      document.getElementById('loadingOverlay').classList.remove('show');
+      modelReady = true;
+    }
+
+    const hands = results.multiHandLandmarks;
+
+    if (!hands || !hands.length) {
+      hCtx.clearRect(0, 0, hCanvas.width, hCanvas.height);
+      if (penDown) { penDown = false; commitStroke(); resetSmooth(); }
+      downF = 0; upF = 0;
+      return;
+    }
+
+    const lm  = hands[0];
+    const ext = isExtended(lm);
+
+    // Hysteresis counters
+    if (ext) { downF = Math.min(downF+1, STABLE+1); upF = 0; }
+    else      { upF   = Math.min(upF+1,   STABLE+1); downF = 0; }
+
+    const shouldDown = downF >= STABLE;
+    const shouldUp   = upF   >= STABLE;
+
+    if (drawMode && shouldDown && !penDown) {
+      penDown = true; resetSmooth();
+    } else if ((!drawMode || shouldUp) && penDown) {
+      penDown = false; commitStroke(); resetSmooth();
+    }
+
+    const raw = lm2screen(lm[8]);
+    const pos = smooth(raw.x, raw.y);
+
+    drawOverlay(lm, penDown && drawMode);
+
+    if (drawMode && penDown) {
+      stroke.push({ x: pos.x, y: pos.y });
+      drawIncremental(stroke);
+    }
+  }
+
+  /* ── Camera + MediaPipe init ────────────────────── */
+  let handsModel = null;
+
+  function initHands() {
+    handsModel = new Hands({
+      locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/${f}`
+    });
+    handsModel.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.75,
+      minTrackingConfidence: 0.6,
+      selfieMode: false  // we flip X manually to match CSS-mirrored video
+    });
+    handsModel.onResults(onResults);
+  }
+
+  async function startCamera() {
+    document.getElementById('startPrompt').style.display = 'none';
+    document.getElementById('loadingOverlay').classList.add('show');
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+      video.srcObject = stream;
+      await video.play();
+
+      initHands();
+
+      // Frame loop — process one frame at a time
+      async function loop() {
+        if (handsModel && video.readyState >= 2 && !processing) {
+          processing = true;
+          try { await handsModel.send({ image: video }); } catch(e) {}
+          processing = false;
+        }
+        requestAnimationFrame(loop);
+      }
+      loop();
+
+    } catch (err) {
+      document.getElementById('loadingOverlay').classList.remove('show');
+      document.getElementById('startPrompt').style.display = 'flex';
+      const e = document.getElementById('errorMsg');
+      e.textContent = err.name === 'NotAllowedError'
+        ? 'Camera access denied — please allow camera permission and try again.'
+        : `Camera error: ${err.message}`;
+      e.classList.add('show');
+      setTimeout(() => e.classList.remove('show'), 6000);
+    }
+  }
+
+  document.getElementById('startBtn').addEventListener('click', () => {
+    getAC(); // unlock audio on first gesture
+    startCamera();
+  });
+
+  /* ── Toolbar ─────────────────────────────────────── */
+  const picker = document.getElementById('colorPicker');
+  picker.addEventListener('input', e => { color = e.target.value; updateSwatches(null); });
+
+  function setColor(c) { color = c; picker.value = c; }
+  function updateSwatches(active) {
+    document.querySelectorAll('.swatch').forEach(s =>
+      s.classList.toggle('active', s.dataset.color === active)
+    );
+  }
+
+  document.getElementById('swatchGroup').addEventListener('click', e => {
+    const sw = e.target.closest('.swatch');
+    if (!sw) return;
+    setColor(sw.dataset.color); updateSwatches(sw.dataset.color);
+  });
+
+  document.getElementById('clearBtn').addEventListener('click', () => {
+    dCtx.clearRect(0, 0, dCanvas.width, dCanvas.height);
+    history = []; redoStack = []; stroke = []; updateBtns();
+  });
+
+  document.getElementById('undoBtn').addEventListener('click', () => {
+    if (!history.length) return;
+    redoStack.push(history.pop()); redrawAll(); updateBtns();
+  });
+
+  document.getElementById('redoBtn').addEventListener('click', () => {
+    if (!redoStack.length) return;
+    const s = redoStack.pop(); history.push(s); renderStroke(s); updateBtns();
+  });
+
+  /* ── Init ────────────────────────────────────────── */
+  updateBtns();
+  setMode(true);
+
+})();
+</script>
+</body>
+</html>
